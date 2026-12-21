@@ -1,0 +1,25 @@
+# Rust build artifacts
+/target/
+
+# Local environment secrets and runtime data
+.env
+.env.local
+.env.*.local
+/data/
+/workspace/
+*.log
+
+# Editor and OS files
+.DS_Store
+*.swp
+*.swo
+*~
+.vscode/
+.idea/
+
+# Backups and archives
+*.bak
+*.orig
+*.tar.gz
+*.zip
+/backups/

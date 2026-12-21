@@ -1,0 +1,18 @@
+# Scoped privilege escalation policy for Televity.
+# Install to /etc/sudoers.d/televity with mode 0440 (root:root)
+# and validate with: visudo -cf /etc/sudoers.d/televity
+#
+# Security guarantees:
+# - Never grants shell access (sh/bash) or unrestricted ALL privileges.
+# - Only permits executing the root-owned compiled Rust helper binary with
+#   explicitly allowed subsystems.
+# - Resets environment variables and enforces a locked secure_path.
+
+Defaults!/usr/local/libexec/televity-admin-helper env_reset, secure_path="/usr/sbin:/usr/bin:/sbin:/bin"
+
+televity ALL=(root) NOPASSWD: \
+    /usr/local/libexec/televity-admin-helper systemd *, \
+    /usr/local/libexec/televity-admin-helper docker *, \
+    /usr/local/libexec/televity-admin-helper firewall *, \
+    /usr/local/libexec/televity-admin-helper config *, \
+    /usr/local/libexec/televity-admin-helper system *

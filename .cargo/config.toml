@@ -1,0 +1,5 @@
+# Project-local Cargo build configuration for disk-constrained VPS development.
+# Applies to builds in this checkout.
+
+[build]
+incremental = false

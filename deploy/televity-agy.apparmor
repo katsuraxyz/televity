@@ -1,0 +1,13 @@
+# Narrow AppArmor profile enabling unprivileged Linux user namespaces (`userns`)
+# strictly for the official Antigravity CLI binary so `--sandbox` and `--mode auto`
+# operate natively on Ubuntu 24.04+/26.04 without loosening kernel-wide sysctl.
+
+abi <abi/5.0>,
+include <tunables/global>
+
+profile televity-agy /{usr/local/lib/antigravity/agy,root/.local/bin/agy} flags=(unconfined) {
+  userns,
+  @{exec_path} mr,
+
+  include if exists <local/televity-agy>
+}

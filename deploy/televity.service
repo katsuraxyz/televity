@@ -1,0 +1,54 @@
+[Unit]
+Description=Televity (Personal Root Admin Mode)
+Documentation=https://github.com/katsuraxyz/televity
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+# Personal experimental VPS root administrator mode:
+# Runs as root so Antigravity can read, edit, and manage /root/src, Docker, systemd,
+# Nginx, and VPS projects directly while retaining Telegram UID whitelist, private-chat-only,
+# credential redaction, audit logging, explicit /approve for destructive/credential actions,
+# and protected-service guards.
+User=root
+Group=root
+WorkingDirectory=/root/src
+Environment="HOME=/root"
+Environment="PATH=/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+# Headless Linux VPS has no desktop org.freedesktop.secrets keyring; tell `agy` to use its
+# file-based OAuth token store under /root/.gemini/antigravity-cli/ consistently under systemd.
+Environment="SSH_CONNECTION=127.0.0.1 0 127.0.0.1 22"
+EnvironmentFile=/etc/televity/env
+ExecStart=/usr/local/bin/televity
+
+# Automatic restart on failure
+Restart=on-failure
+RestartSec=5s
+
+# Graceful shutdown so active `agy` subprocesses can terminate cleanly
+KillMode=mixed
+KillSignal=SIGTERM
+TimeoutStopSec=30s
+
+# Full VPS filesystem & service visibility (no home/system/tmp sandboxing lockouts).
+# Bridge code explicitly enforces 0700 on DATA_DIR/attachments/outbox and 0600 on sessions.json/.env.
+UMask=0022
+ProtectHome=false
+ProtectSystem=false
+PrivateTmp=false
+NoNewPrivileges=false
+
+# Generous resource headroom for builds (cargo/npm/docker) and official `agy` CLI
+MemoryMax=2G
+TasksMax=512
+
+# Structured audit logs via systemd journald
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=televity
+
+[Install]
+WantedBy=multi-user.target
