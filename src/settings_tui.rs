@@ -1283,6 +1283,7 @@ pub fn draw_settings(
             .title(Span::styled(menu_title, theme.title_style()));
         let version_label = format!(" v{} ", env!("CARGO_PKG_VERSION"));
         let inner_w = vchunks[1].width.saturating_sub(2) as usize;
+        let inner_h = vchunks[1].height.saturating_sub(2) as usize;
         let ver_w = version_label.len();
         if inner_w >= ver_w + 2 {
             let center_start = (inner_w - ver_w) / 2;
@@ -1292,6 +1293,13 @@ pub fn draw_settings(
                         .alignment(Alignment::Center),
                 );
             }
+        }
+        if menu_items.len() > inner_h {
+            let scroll_hint = format!(" ↑/↓ {}/{} ", state.menu_cursor + 1, menu_items.len());
+            menu_block = menu_block.title_bottom(
+                Line::from(Span::styled(scroll_hint, theme.muted_style()))
+                    .alignment(Alignment::Right),
+            );
         }
         let menu = List::new(menu_items)
             .block(menu_block)

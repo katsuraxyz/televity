@@ -17,7 +17,7 @@ use tracing::{error, info, warn};
 use crate::activity::{
     ActivityFeed, TaskLifecycle, DEFAULT_IDLE_NOTICE_AFTER, DEFAULT_LONG_IDLE_AFTER,
 };
-use crate::admin::{AdminCommand, AdminExecutor};
+use crate::admin::{admin_usage_text_for, AdminCommand, AdminExecutor};
 use crate::agy::{
     AgyClient, AgyError, AgyStreamEvent, ApprovedTurnGrant, CliDenialSource, DeniedCommandEvent,
 };
@@ -198,6 +198,18 @@ pub async fn handle_message(
     let target = ReplyTarget::from_message(&msg);
     let is_private = msg.chat.is_private();
     let user_id = msg.from.as_ref().map(|u| u.id.0);
+
+    // 0. Quietly ignore Telegram's echo of our own `createForumTopic` service message
+    //    (`from.id == me.id`). Never bypass auth for non-service messages or arbitrary users.
+    if msg.forum_topic_created().is_some() && msg.from.as_ref().is_some_and(|u| u.id == me.id) {
+        info!(
+            bot_id = me.id.0,
+            chat_id = target.chat_id.0,
+            thread_id = ?target.raw_thread_id(),
+            "Ignored bot-originated forum_topic_created service message"
+        );
+        return Ok(());
+    }
 
     // 1. Strict security gate BEFORE downloading attachments, touching Antigravity,
     //    admin helper, or any session state.
@@ -873,6 +885,7 @@ async fn handle_command(
                 &active_dir,
                 &session.extra_dirs,
                 state.agy.sandbox_config(),
+                state.config.approval_policy,
             );
             send_text_with_retry(&bot, target, &reply, token).await;
         }
@@ -937,13 +950,19 @@ async fn handle_command(
 
             let Some(resolved) = state.config.resolve_model_choice(trimmed) else {
                 let list = state.config.available_models.join(", ");
+                let example = state
+                    .config
+                    .available_models
+                    .first()
+                    .map(|m| format!("Example: `/model {m}`"))
+                    .unwrap_or_else(|| "Example: `/model <model_id>`".to_string());
                 send_text_with_retry(
                     &bot,
                     target,
                     &format!(
                         "Model '{trimmed}' is not in the configured model list.\n\
                          Configured models: {list}\n\
-                         Example: /model gemini-4-carbon-medium or /model gemini-4-neon-high"
+                         {example}"
                     ),
                     token,
                 )
@@ -1229,6 +1248,7 @@ async fn handle_command(
                     &session.extra_dirs,
                     &state.config.allowed_project_roots,
                     state.agy.sandbox_config(),
+                    state.config.approval_policy,
                 );
                 send_text_with_retry(&bot, target, &reply, token).await;
             } else {
@@ -1380,7 +1400,7 @@ async fn handle_create_topic(
                 Err(sanitize_output(&desc, &[token]))
             }
         }
-        Err(err) => Err(sanitize_output(&err.to_string(), &[token])),
+        Err(err) => Err(sanitize_output(&err.without_url().to_string(), &[token])),
     };
 
     match created_res {
@@ -1415,7 +1435,7 @@ async fn handle_create_topic(
                 new_target,
                 &format!(
                     "New topic '{}' is ready (thread #{}).\n\
-                     The Antigravity session in this topic is isolated (default model: {}, default dir: {}).",
+                     The Antigravity session in this topic is isolated (default model: `{}`, default dir: `{}`).",
                     created_name,
                     raw_tid,
                     state.config.default_model,
@@ -1766,7 +1786,7 @@ async fn handle_cd(bot: &Bot, target: ReplyTarget, user_id: u64, raw_path: &str,
                     bot,
                     target,
                     &format!(
-                        "Active project directory for {} switched to:\n{}\n\nTip: Run /new if you want a fresh Antigravity conversation for this project.",
+                        "Active project directory for {} switched to:\n`{}`\n\nTip: Run /new if you want a fresh Antigravity conversation for this project.",
                         updated.display_topic_name(),
                         canonical.display()
                     ),
@@ -1815,6 +1835,7 @@ async fn handle_adddir(
             &session.extra_dirs,
             &state.config.allowed_project_roots,
             state.agy.sandbox_config(),
+            state.config.approval_policy,
         );
         send_text_with_retry(bot, target, &reply, token).await;
         return;
@@ -1857,7 +1878,7 @@ async fn handle_adddir(
                 send_text_with_retry(
                     bot,
                     target,
-                    &format!("Removed attached directory: {}", resolved.display()),
+                    &format!("Removed attached directory: `{}`", resolved.display()),
                     token,
                 )
                 .await;
@@ -1899,7 +1920,7 @@ async fn handle_adddir(
                     bot,
                     target,
                     &format!(
-                        "Attached directory for this topic (passed via --add-dir):\n{}",
+                        "Attached directory for this topic (passed via `--add-dir`):\n`{}`",
                         canonical.display()
                     ),
                     token,
@@ -1910,7 +1931,7 @@ async fn handle_adddir(
                 send_text_with_retry(
                     bot,
                     target,
-                    &format!("Directory is already attached: {}", canonical.display()),
+                    &format!("Directory is already attached: `{}`", canonical.display()),
                     token,
                 )
                 .await;
@@ -1946,6 +1967,17 @@ async fn handle_admin(
 ) {
     let token = state.config.telegram_bot_token.expose();
     let session_key = target.session_key(user_id);
+
+    if raw_arg.is_empty() {
+        send_text_with_retry(
+            bot,
+            target,
+            &admin_usage_text_for(state.config.approval_policy),
+            token,
+        )
+        .await;
+        return;
+    }
 
     let cmd = match AdminCommand::parse(raw_arg, &state.config.allowed_project_roots) {
         Ok(c) => c,
@@ -2308,7 +2340,7 @@ async fn handle_deny(bot: &Bot, target: ReplyTarget, user_id: u64, raw_id: &str,
             send_text_with_retry(
                 bot,
                 target,
-                &format!("No pending approval found with ID '{id}'."),
+                &format!("No pending approval found with ID '{id}'. Use /approvals to list active requests in this topic."),
                 token,
             )
             .await;
@@ -2317,7 +2349,7 @@ async fn handle_deny(bot: &Bot, target: ReplyTarget, user_id: u64, raw_id: &str,
             send_text_with_retry(
                 bot,
                 target,
-                &format!("No pending approval found with ID '{id}'."),
+                &format!("No pending approval found with ID '{id}'. Use /approvals to list active requests in this topic."),
                 token,
             )
             .await;
@@ -2476,7 +2508,7 @@ async fn handle_approve(
                 &bot,
                 target,
                 &format!(
-                    "Approval {} accepted. Running Antigravity in '{}' ({grant_note})...",
+                    "Approval {} accepted. Running Antigravity in `{}` ({grant_note})...",
                     approved.id,
                     working_dir.display(),
                 ),
@@ -2570,7 +2602,20 @@ async fn execute_admin_command(
     match state.admin.execute(cmd).await {
         Ok(output) => {
             let safe = sanitize_output(&output, &[token]);
-            send_text_with_retry(bot, target, &safe, token).await;
+            let formatted = if matches!(cmd, AdminCommand::SystemdStatus { .. }) {
+                let escaped = safe.replace("```", "'''");
+                let max_chars = 3500;
+                let trimmed = if escaped.chars().count() > max_chars {
+                    let head: String = escaped.chars().take(max_chars).collect();
+                    format!("{head}\n...(truncated)")
+                } else {
+                    escaped
+                };
+                format!("```text\n{trimmed}\n```")
+            } else {
+                safe
+            };
+            send_text_with_retry(bot, target, &formatted, token).await;
         }
         Err(err) => {
             let safe_err = sanitize_output(&err.to_string(), &[token]);

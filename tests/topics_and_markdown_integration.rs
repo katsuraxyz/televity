@@ -3558,3 +3558,125 @@ printf '{"event":"result","result":{"conversation_id":"conv-par-%s","status":"SU
         t.contains("timed out") && t.contains("cargo build --release")
     }));
 }
+
+#[tokio::test]
+async fn bot_echoed_forum_topic_created_ignored_while_unauthorized_users_rejected() {
+    let tmp = TempDir::new().unwrap();
+    let agy_bin = write_mock_agy_script(tmp.path());
+    let state = build_app_state(&tmp, agy_bin, 2);
+    let server = MockTelegramServer::start().await;
+    let bot = server.bot();
+    let me = make_test_me();
+
+    // 1. Bot-originated forum_topic_created (Telegram echoing createForumTopic) -> silently ignored
+    let bot_topic_msg: Message = serde_json::from_value(json!({
+        "message_id": 777,
+        "message_thread_id": 777,
+        "is_topic_message": true,
+        "date": 1734500000,
+        "chat": {
+            "id": OWNER_CHAT_ID,
+            "type": "private",
+            "first_name": "Owner"
+        },
+        "from": {
+            "id": me.id.0,
+            "is_bot": true,
+            "first_name": "TelevityTestBot",
+            "username": "televity_test_bot"
+        },
+        "forum_topic_created": {
+            "name": "v031-test",
+            "icon_color": 7322096
+        }
+    }))
+    .unwrap();
+    handle_message(bot.clone(), bot_topic_msg, me.clone(), Arc::clone(&state))
+        .await
+        .unwrap();
+    assert!(
+        server.send_messages().is_empty(),
+        "bot-originated forum_topic_created must not send Access denied"
+    );
+
+    // 2. Unauthorized human sender sending forum_topic_created -> STILL rejected
+    server.clear_calls();
+    handle_message(
+        bot.clone(),
+        make_topic_created_message(999_111_222, 999_111_222, 778, "intruder"),
+        me.clone(),
+        Arc::clone(&state),
+    )
+    .await
+    .unwrap();
+    let unauth_msgs = server.send_messages();
+    assert_eq!(unauth_msgs.len(), 1);
+    assert!(unauth_msgs[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Access denied"));
+
+    // 3. Non-service text message claiming bot's own ID -> STILL rejected (auth never bypassed)
+    server.clear_calls();
+    handle_message(
+        bot.clone(),
+        make_text_message(me.id.0, OWNER_CHAT_ID, Some(777), "hello"),
+        me.clone(),
+        Arc::clone(&state),
+    )
+    .await
+    .unwrap();
+    let spoof_msgs = server.send_messages();
+    assert_eq!(spoof_msgs.len(), 1);
+    assert!(spoof_msgs[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("Access denied"));
+
+    // 4. `/deny` on missing ID includes `/approvals` hint matching `/approve`
+    server.clear_calls();
+    handle_message(
+        bot.clone(),
+        make_text_message(OWNER_UID, OWNER_CHAT_ID, Some(777), "/deny bogus-id"),
+        me.clone(),
+        Arc::clone(&state),
+    )
+    .await
+    .unwrap();
+    let deny_msgs = server.send_messages();
+    assert_eq!(deny_msgs.len(), 1);
+    assert!(deny_msgs[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("/approvals"));
+
+    // 5. `/topic` welcome bubble wraps default model and working dir in `<code>` so Telegram
+    //    never auto-links `/root` or `/src` as bogus bot commands.
+    server.clear_calls();
+    handle_message(
+        bot,
+        make_text_message(OWNER_UID, OWNER_CHAT_ID, None, "/topic v031-code-check"),
+        me,
+        Arc::clone(&state),
+    )
+    .await
+    .unwrap();
+    let created_msgs = server.send_messages();
+    assert_eq!(created_msgs.len(), 2);
+    let welcome_html = created_msgs[0]["text"].as_str().unwrap();
+    let expected_dir = format!(
+        "default dir: <code>{}</code>",
+        state.agy.workspace_dir().display()
+    );
+    assert!(
+        welcome_html.contains(&expected_dir),
+        "expected code-wrapped default dir in topic welcome bubble, got: {welcome_html}"
+    );
+    assert!(
+        welcome_html.contains(&format!(
+            "default model: <code>{}</code>",
+            state.config.default_model
+        )),
+        "expected code-wrapped default model in topic welcome bubble, got: {welcome_html}"
+    );
+}

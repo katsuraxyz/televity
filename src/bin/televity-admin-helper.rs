@@ -133,7 +133,7 @@ fn handle_systemd(args: &[String], protected: &[String]) -> Result<String, (u8, 
                     3,
                     format!(
                         "blocked: unit '{unit}' is protected ({PROTECTED_POLICY_FILE}). \
-                         Complete backup and migration verification first."
+                         Remove it from {PROTECTED_POLICY_FILE} (and PROTECTED_SERVICES) only if you intend to modify it."
                     ),
                 ));
             }
