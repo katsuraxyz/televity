@@ -998,7 +998,28 @@ pub fn is_photo_extension(path: &Path) -> bool {
         .unwrap_or(false)
 }
 
-/// Upload a validated local file to Telegram (`sendPhoto` or `sendDocument`) with retry & redaction.
+fn validate_telegram_file_path(file_path: &str) -> Result<Vec<&str>, AttachmentError> {
+    if file_path.is_empty()
+        || file_path.contains(['\\', '?', '#'])
+        || file_path.chars().any(char::is_control)
+    {
+        return Err(AttachmentError::Telegram(
+            "Telegram returned an invalid file path".to_string(),
+        ));
+    }
+
+    let mut segments = Vec::new();
+    for seg in file_path.split('/') {
+        if seg.is_empty() || seg == "." || seg == ".." {
+            return Err(AttachmentError::Telegram(
+                "Telegram returned an invalid file path".to_string(),
+            ));
+        }
+        segments.push(seg);
+    }
+    Ok(segments)
+}
+
 /// Download a Telegram file via `bot.client()` using explicit path segments so nested paths
 /// (e.g. `documents/file_12.md`) are NOT percent-encoded as `documents%2Ffile_12.md`, working
 /// around a regression in `teloxide-core 0.13.0`'s `net::file_url` (`segments.push(file_path)`).
@@ -1008,37 +1029,53 @@ async fn download_telegram_file(
     dest: &mut tokio::fs::File,
     secret_token: &str,
 ) -> Result<(), AttachmentError> {
+    let path_segments = validate_telegram_file_path(file_path)?;
+    let bot_token = bot.token();
     let mut url = bot.api_url();
     {
         let mut segments = url
             .path_segments_mut()
             .map_err(|_| AttachmentError::Telegram("invalid Telegram API base URL".to_string()))?;
         segments.push("file");
-        segments.push(&format!("bot{}", bot.token()));
-        for seg in file_path.split('/') {
-            if seg.is_empty() || seg == "." || seg == ".." {
-                return Err(AttachmentError::Telegram(
-                    "Telegram returned an invalid file path".to_string(),
-                ));
-            }
+        segments.push(&format!("bot{bot_token}"));
+        for seg in path_segments {
             segments.push(seg);
         }
     }
 
+    let sanitize_req_err = |err: reqwest::Error| {
+        AttachmentError::Telegram(sanitize_output(
+            &err.without_url().to_string(),
+            &[secret_token, bot_token],
+        ))
+    };
+
     let mut resp = bot
         .client()
         .get(url)
+        .timeout(INCOMING_DOWNLOAD_TIMEOUT)
         .send()
         .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|err| {
-            AttachmentError::Telegram(sanitize_output(&err.to_string(), &[secret_token]))
-        })?;
+        .map_err(sanitize_req_err)?;
+
+    let status = resp.status();
+    if !status.is_success() {
+        return Err(AttachmentError::Telegram(format!(
+            "file download failed with HTTP {status}"
+        )));
+    }
+
+    if let Some(content_len) = resp.content_length() {
+        if content_len > MAX_INCOMING_ATTACHMENT_BYTES {
+            return Err(AttachmentError::TooLarge {
+                size_mb: content_len as f64 / (1024.0 * 1024.0),
+                limit_mb: MAX_INCOMING_ATTACHMENT_BYTES / (1024 * 1024),
+            });
+        }
+    }
 
     let mut total: u64 = 0;
-    while let Some(chunk) = resp.chunk().await.map_err(|err| {
-        AttachmentError::Telegram(sanitize_output(&err.to_string(), &[secret_token]))
-    })? {
+    while let Some(chunk) = resp.chunk().await.map_err(sanitize_req_err)? {
         total = total.saturating_add(chunk.len() as u64);
         if total > MAX_INCOMING_ATTACHMENT_BYTES {
             return Err(AttachmentError::TooLarge {
@@ -1053,6 +1090,7 @@ async fn download_telegram_file(
     Ok(())
 }
 
+/// Upload a validated local file to Telegram (`sendPhoto` or `sendDocument`) with retry & redaction.
 /// Uses `bot.client()` multipart upload directly so `message_thread_id` works cleanly without
 /// triggering `teloxide-core 0.10.1`'s `serde_multipart::serialize_newtype_struct` panic on `ThreadId`.
 /// Always preserves `thread_id` when replying inside a Telegram topic and NEVER falls back to main chat.
@@ -1458,5 +1496,35 @@ mod tests {
             validate_outgoing_file(Path::new("/etc/shadow"), tmp.path()).unwrap_err(),
             AttachmentError::BlockedSensitiveFile(_) | AttachmentError::NotFound(_)
         ));
+    }
+
+    #[test]
+    fn validates_telegram_file_path_rejects_traversal_and_injection() {
+        assert_eq!(
+            validate_telegram_file_path("documents/file_12.md").unwrap(),
+            vec!["documents", "file_12.md"]
+        );
+        assert_eq!(
+            validate_telegram_file_path("file_12.jpg").unwrap(),
+            vec!["file_12.jpg"]
+        );
+        for bad in [
+            "",
+            "/documents/a.md",
+            "documents//a.md",
+            "documents/a.md/",
+            "./a.md",
+            "documents/../secret",
+            "documents\\a.md",
+            "documents/a.md?foo=bar",
+            "documents/a.md#frag",
+            "documents/a\nb.md",
+            "documents/a\0b.md",
+        ] {
+            assert!(
+                validate_telegram_file_path(bad).is_err(),
+                "expected invalid path rejection for {bad:?}"
+            );
+        }
     }
 }
