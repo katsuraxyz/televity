@@ -90,9 +90,23 @@ RUNTIME_WORKSPACE_DIR="/root/src"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_DIR="$(cd "${SCRIPT_DIR}/.." && pwd)"
-RELEASE_BIN="${PROJECT_DIR}/target/release/televity"
-RELEASE_HELPER="${PROJECT_DIR}/target/release/televity-admin-helper"
-RELEASE_ROLLBACK_HELPER="${PROJECT_DIR}/target/release/televity-rollback-helper"
+
+# Detect binary directory:
+#   1. Source build (`target/release/`) — primary path
+#   2. Extracted release tarball root (alongside `deploy/`)
+#   3. Directly inside `deploy/`
+BIN_DIR="${PROJECT_DIR}/target/release"
+if [[ ! -x "${BIN_DIR}/televity" || ! -x "${BIN_DIR}/televity-admin-helper" || ! -x "${BIN_DIR}/televity-rollback-helper" ]]; then
+  if [[ -x "${PROJECT_DIR}/televity" && -x "${PROJECT_DIR}/televity-admin-helper" && -x "${PROJECT_DIR}/televity-rollback-helper" ]]; then
+    BIN_DIR="${PROJECT_DIR}"
+  elif [[ -x "${SCRIPT_DIR}/televity" && -x "${SCRIPT_DIR}/televity-admin-helper" && -x "${SCRIPT_DIR}/televity-rollback-helper" ]]; then
+    BIN_DIR="${SCRIPT_DIR}"
+  fi
+fi
+
+RELEASE_BIN="${BIN_DIR}/televity"
+RELEASE_HELPER="${BIN_DIR}/televity-admin-helper"
+RELEASE_ROLLBACK_HELPER="${BIN_DIR}/televity-rollback-helper"
 
 if [[ "${IS_STAGING}" -eq 0 && "${EUID}" -ne 0 ]]; then
   echo "Error: Please run this installer as root (e.g. sudo bash deploy/install.sh)." >&2
@@ -100,12 +114,13 @@ if [[ "${IS_STAGING}" -eq 0 && "${EUID}" -ne 0 ]]; then
 fi
 
 if [[ ! -x "${RELEASE_BIN}" || ! -x "${RELEASE_HELPER}" || ! -x "${RELEASE_ROLLBACK_HELPER}" ]]; then
-  echo "Error: One or more release binaries are missing in ${PROJECT_DIR}/target/release/." >&2
+  echo "Error: One or more release binaries are missing." >&2
+  echo "Checked: ${PROJECT_DIR}/target/release/, ${PROJECT_DIR}/, and ${SCRIPT_DIR}/" >&2
   echo "Expected:" >&2
-  echo "  - ${RELEASE_BIN}" >&2
-  echo "  - ${RELEASE_HELPER}" >&2
-  echo "  - ${RELEASE_ROLLBACK_HELPER}" >&2
-  echo "Build them first with: cargo build --release" >&2
+  echo "  - televity" >&2
+  echo "  - televity-admin-helper" >&2
+  echo "  - televity-rollback-helper" >&2
+  echo "Build them first with 'cargo build --release' or run from an extracted release archive." >&2
   exit 1
 fi
 

@@ -1,0 +1,197 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional release tag name (defaults to git ref or Cargo.toml version)"
+        required: false
+        type: string
+      publish_release:
+        description: "Publish artifacts to GitHub Release (keep false for dry-run builds)"
+        required: false
+        default: false
+        type: boolean
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-musl
+            os: ubuntu-latest
+          - target: aarch64-unknown-linux-musl
+            os: ubuntu-24.04-arm
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            PKG_VER="$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)"
+            TAG="v${PKG_VER}-dev"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "Resolved release tag: ${TAG}"
+
+      - name: Install musl build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends musl-tools
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - name: Cache Cargo registry and build artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - name: Build static release binaries
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          UPPER_TARGET="$(echo "${TARGET}" | tr '[:lower:]-' '[:upper:]_')"
+          LOWER_TARGET="$(echo "${TARGET}" | tr '-' '_')"
+          export "CARGO_TARGET_${UPPER_TARGET}_LINKER=musl-gcc"
+          export "CC_${LOWER_TARGET}=musl-gcc"
+          cargo build --release --locked --target "${TARGET}"
+
+      - name: Package release archive
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          BIN_DIR="target/${TARGET}/release"
+          STAGE_NAME="televity-${TAG}-${TARGET}"
+          STAGE_DIR="dist/${STAGE_NAME}"
+          mkdir -p "${STAGE_DIR}"
+
+          for bin in televity televity-admin-helper televity-rollback-helper; do
+            install -m 0755 "${BIN_DIR}/${bin}" "${STAGE_DIR}/${bin}"
+            file "${STAGE_DIR}/${bin}"
+          done
+
+          cp -a deploy "${STAGE_DIR}/deploy"
+          install -m 0644 LICENSE "${STAGE_DIR}/LICENSE"
+          install -m 0644 README.md "${STAGE_DIR}/README.md"
+          install -m 0644 .env.example "${STAGE_DIR}/.env.example"
+
+          tar -C dist -czf "dist/${STAGE_NAME}.tar.gz" "${STAGE_NAME}"
+          rm -rf "${STAGE_DIR}"
+          ls -lh "dist/${STAGE_NAME}.tar.gz"
+
+      - name: Upload target archive artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: televity-${{ matrix.target }}
+          path: dist/*.tar.gz
+          if-no-files-found: error
+
+  attest:
+    name: Checksum & Attest Provenance
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    steps:
+      - name: Download built archives
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        shell: bash
+        run: |
+          cd dist
+          sha256sum televity-*.tar.gz | sort -k2 > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "dist/televity-*.tar.gz"
+
+      - name: Upload SHA256SUMS.txt
+        uses: actions/upload-artifact@v4
+        with:
+          name: checksums
+          path: dist/SHA256SUMS.txt
+          if-no-files-found: error
+
+  release:
+    name: Publish GitHub Release
+    needs: [build, attest]
+    if: startsWith(github.ref, 'refs/tags/') || (github.event_name == 'workflow_dispatch' && inputs.publish_release == true)
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Resolve release tag
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          if [[ -n "${INPUT_TAG}" ]]; then
+            TAG="${INPUT_TAG}"
+          elif [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            PKG_VER="$(sed -nE 's/^version = "([^"]+)"/\1/p' Cargo.toml | head -n1)"
+            TAG="v${PKG_VER}"
+          fi
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+
+      - name: Download archives and checksums
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Verify checksums before publishing
+        shell: bash
+        run: |
+          cd dist
+          sha256sum -c SHA256SUMS.txt
+          ls -lh
+
+      - name: Upload assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ steps.meta.outputs.tag }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: |
+            dist/televity-*.tar.gz
+            dist/SHA256SUMS.txt

@@ -2,6 +2,7 @@
 
 **An open-source Telegram bridge for Antigravity CLI, built in Rust.**
 
+[![CI](https://github.com/katsuraxyz/televity/actions/workflows/ci.yml/badge.svg)](https://github.com/katsuraxyz/televity/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 ![Version](https://img.shields.io/badge/Version-v0.2.0-informational)
 ![Rust](https://img.shields.io/badge/Built%20with-Rust-orange)
@@ -54,9 +55,36 @@ The activity feed is a compact preview of events exposed by `agy --output-format
 > [!NOTE]
 > The supplied `deploy/install.sh` currently expects an executable Antigravity CLI at **`/root/.local/bin/agy`**. Installing `agy` for a different Linux account is not automatically handled by that script. Consult the [Antigravity CLI getting-started documentation](https://antigravity.google/docs/getting-started/) for its installation and sign-in flow.
 
-## Quick start (Linux / systemd)
+## Installation
 
-These steps describe the **current root-admin deployment path** implemented by `deploy/install.sh`. It is intended for a personal/test VPS, not a hardened multi-user hosting environment.
+**Build from Source (Recommended)** — Audit the source code and compile locally on Linux/systemd. The steps below describe the current root-admin deployment path implemented by `deploy/install.sh`, intended for a personal/test VPS rather than a hardened multi-user host.
+
+<details>
+<summary><strong>Using a low-RAM VPS (1–2 GB)?</strong> Install from a verified prebuilt release</summary>
+
+Compiling Rust with LTO can run out of memory on small VPS hosts. You can use the static Linux (`musl`) release archive built by GitHub Actions instead:
+
+1. Download the archive for your architecture (`x86_64-unknown-linux-musl` or `aarch64-unknown-linux-musl`) and `SHA256SUMS.txt` from [GitHub Releases](https://github.com/katsuraxyz/televity/releases).
+2. Verify the checksum before extracting (and optionally verify build provenance with `gh`):
+
+   ```bash
+   sha256sum -c --ignore-missing SHA256SUMS.txt
+   # Optional: verify GitHub Actions build provenance
+   gh attestation verify televity-v0.2.0-x86_64-unknown-linux-musl.tar.gz --repo katsuraxyz/televity
+   ```
+
+3. Extract the archive, review `deploy/install.sh`, and run the installer (make sure `agy` is installed and authenticated at `/root/.local/bin/agy` first — see step 1 below):
+
+   ```bash
+   tar -xzf televity-v0.2.0-x86_64-unknown-linux-musl.tar.gz
+   cd televity-v0.2.0-x86_64-unknown-linux-musl
+   less deploy/install.sh
+   sudo bash deploy/install.sh
+   ```
+
+`deploy/install.sh` automatically detects the three prebuilt binaries (`televity`, `televity-admin-helper`, `televity-rollback-helper`) inside the extracted folder.
+
+</details>
 
 ### 1. Install and authenticate `agy`
 
