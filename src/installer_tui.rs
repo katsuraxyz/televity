@@ -630,7 +630,7 @@ impl WizardState {
                 let _ = draft.set("AVAILABLE_MODELS", ids.join(","));
                 if draft
                     .get("DEFAULT_MODEL")
-                    .map_or(true, |cur| !ids.iter().any(|m| m == cur))
+                    .is_none_or(|cur| !ids.iter().any(|m| m == cur))
                 {
                     let _ = draft.set("DEFAULT_MODEL", ids[0].clone());
                     if let Some(prev) = configured_before.as_deref() {
@@ -913,7 +913,7 @@ impl WizardState {
             if self
                 .draft
                 .get("DEFAULT_MODEL")
-                .map_or(true, |cur| !ids.iter().any(|m| m == cur))
+                .is_none_or(|cur| !ids.iter().any(|m| m == cur))
             {
                 let prev = self.draft.get("DEFAULT_MODEL").map(ToString::to_string);
                 let _ = self.draft.set("DEFAULT_MODEL", ids[0].clone());
@@ -1048,7 +1048,7 @@ impl WizardState {
                 if self
                     .draft
                     .get("WORKSPACE_DIR")
-                    .map_or(true, |w| w.trim().is_empty())
+                    .is_none_or(|w| w.trim().is_empty())
                 {
                     return Err("Default workspace directory is required.".to_string());
                 }
