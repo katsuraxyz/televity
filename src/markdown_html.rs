@@ -857,6 +857,18 @@ fn render_inline_recursive(input: &str, depth: usize, as_html: bool, ctx: Inline
                     }
                     i = next_i;
                     continue;
+                } else if is_file_link_url(url) {
+                    // Never emit `<a href="file://...">` — Telegram rejects/blocks it.
+                    // Render the label cleanly as escaped inline code instead of raw Markdown.
+                    if as_html {
+                        out.push_str("<code>");
+                        out.push_str(&escape_html(label));
+                        out.push_str("</code>");
+                    } else {
+                        out.push_str(label);
+                    }
+                    i = next_i;
+                    continue;
                 }
             }
         }
@@ -1239,6 +1251,10 @@ fn is_safe_link_url(url: &str) -> bool {
         || lower.starts_with("mailto:")
 }
 
+fn is_file_link_url(url: &str) -> bool {
+    url.to_ascii_lowercase().starts_with("file://")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1343,6 +1359,25 @@ mod tests {
         assert!(plain.contains("0"));
         assert!(plain.contains("docs (https://example.com)"));
         assert!(plain.contains("catatan"));
+    }
+
+    #[test]
+    fn renders_file_links_as_escaped_inline_code_without_href() {
+        let md = "Wrote [yolo_marker.txt](file:///tmp/televity-smoke/yolo_marker.txt) and \
+                  [a<b&c>\"d\".txt](FILE:///var/tmp/x). \
+                  Bad [js](javascript:alert(1)) stays non-link.";
+        let html = render_markdown_to_telegram_html(md);
+        assert!(verify_balanced_telegram_html(&html));
+        assert!(html.contains("<code>yolo_marker.txt</code>"));
+        assert!(html.contains("<code>a&lt;b&amp;c&gt;\"d\".txt</code>"));
+        assert!(!html.to_ascii_lowercase().contains("href=\"file://"));
+        assert!(!html.to_ascii_lowercase().contains("href=\"javascript:"));
+        assert!(!html.contains("[yolo_marker.txt]("));
+
+        let plain = markdown_to_clean_plain_text(md);
+        assert!(plain.contains("Wrote yolo_marker.txt and a<b&c>\"d\".txt."));
+        assert!(!plain.contains("file:///"));
+        assert!(!plain.contains("[yolo_marker.txt]("));
     }
 
     #[test]

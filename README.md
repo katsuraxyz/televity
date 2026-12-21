@@ -4,7 +4,7 @@
 
 [![CI](https://github.com/katsuraxyz/televity/actions/workflows/ci.yml/badge.svg)](https://github.com/katsuraxyz/televity/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
-![Version](https://img.shields.io/badge/Version-v0.3.0-informational)
+![Version](https://img.shields.io/badge/Version-v0.3.1-informational)
 ![Rust](https://img.shields.io/badge/Built%20with-Rust-orange)
 ![Platform](https://img.shields.io/badge/Platform-Linux%20%2F%20systemd-informational)
 
@@ -70,14 +70,14 @@ Compiling Rust with LTO can run out of memory on small VPS hosts. You can use th
    ```bash
    sha256sum -c --ignore-missing SHA256SUMS.txt
    # Optional: verify GitHub Actions build provenance
-   gh attestation verify televity-v0.3.0-x86_64-unknown-linux-musl.tar.gz --repo katsuraxyz/televity
+   gh attestation verify televity-v0.3.1-x86_64-unknown-linux-musl.tar.gz --repo katsuraxyz/televity
    ```
 
 3. Extract the archive, review `deploy/install.sh`, and run the installer (make sure `agy` is installed and authenticated at `/root/.local/bin/agy` first — see step 1 below):
 
    ```bash
-   tar -xzf televity-v0.3.0-x86_64-unknown-linux-musl.tar.gz
-   cd televity-v0.3.0-x86_64-unknown-linux-musl
+   tar -xzf televity-v0.3.1-x86_64-unknown-linux-musl.tar.gz
+   cd televity-v0.3.1-x86_64-unknown-linux-musl
    less deploy/install.sh
    sudo bash deploy/install.sh
    ```
@@ -290,7 +290,7 @@ cargo test
 cargo build --release
 ```
 
-On Linux, the current suite runs 127 passing unit and integration tests (with 3 live `agy` integration tests marked `#[ignore]` by default). Some integration tests require live `agy` credentials or loopback sockets and depend on the host environment. Check the test report rather than assuming every external integration was exercised.
+On Linux, the current suite runs 129 passing unit and integration tests (with 3 live `agy` integration tests marked `#[ignore]` by default). Some integration tests require live `agy` credentials or loopback sockets and depend on the host environment. Check the test report rather than assuming every external integration was exercised.
 
 Issues and pull requests are welcome. When reporting a bug, include the relevant command, sanitized logs, Linux distribution, and expected/actual behavior—**never credentials or session data**.
 

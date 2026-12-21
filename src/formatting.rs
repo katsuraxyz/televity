@@ -129,25 +129,33 @@ pub fn format_welcome(
     active_dir: &Path,
     extra_dirs: &[PathBuf],
     sandbox: AgySandboxConfig,
+    permission_mode: ApprovalPolicyMode,
 ) -> String {
     let extras = if extra_dirs.is_empty() {
         "None".to_string()
     } else {
         extra_dirs
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|p| format!("`{}`", p.display()))
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let sandbox_label = sandbox.short_label();
+    let mode_label = if permission_mode.is_yolo() {
+        "YOLO — No Approval (routine tool approval prompts skipped; terminal sandbox disabled)"
+    } else {
+        sandbox.short_label()
+    };
+    let approval_note = if permission_mode.is_yolo() {
+        "and protected-service/deny guards remain active"
+    } else {
+        "and /approve for risky actions"
+    };
     let privilege_line = if is_running_as_root() {
         format!(
-            "Root VPS Admin mode (UID 0 · ALLOW_ROOT=true), {sandbox_label}, allowlist + private chat, and /approve for risky actions"
+            "Root VPS Admin mode (UID 0 · ALLOW_ROOT=true), {mode_label}, allowlist + private chat, {approval_note}"
         )
     } else {
-        format!(
-            "Non-root mode, {sandbox_label}, restricted admin helper, and /approve for risky actions"
-        )
+        format!("Non-root mode, {mode_label}, restricted admin helper, {approval_note}")
     };
     format!(
         "**Televity is ready.**\n\n\
@@ -167,7 +175,7 @@ pub fn format_help() -> String {
      • `/start` — Show bot summary and active project context\n\
      • `/help` — Show this command guide\n\
      • `/status` — Show bot, CLI, permission mode, timeout, session, and workspace status\n\
-     • `/model [name]` — View or switch models (e.g. `/model carbon`, `/model neon`)\n\
+     • `/model [name]` — View or switch configured models (run `/model` to list available IDs)\n\
      • `/new` — Start a new conversation in this topic (keeps model and directory)\n\
      • `/reset` — Reset conversation, model, and directory to defaults\n\
      • `/cancel` — Stop the running task in this topic\n\
@@ -240,15 +248,15 @@ pub fn format_status(report: &StatusReport<'_>) -> String {
         report
             .extra_dirs
             .iter()
-            .map(|p| p.display().to_string())
+            .map(|p| format!("`{}`", p.display()))
             .collect::<Vec<_>>()
             .join(", ")
     };
 
     let helper_status = if report.admin_helper_ready {
-        format!("Ready ({})", report.admin_helper_bin.display())
+        format!("Ready (`{}`)", report.admin_helper_bin.display())
     } else {
-        format!("Not installed ({})", report.admin_helper_bin.display())
+        format!("Not installed (`{}`)", report.admin_helper_bin.display())
     };
 
     let protected_line = if report.protected_services.is_empty() {
@@ -292,7 +300,7 @@ pub fn format_status(report: &StatusReport<'_>) -> String {
          Privilege mode: {mode_line}\n\
          Permission mode: {}\n\
          Task timeout: {timeout_line}\n\
-         CLI binary: {}\n\
+         CLI binary: `{}`\n\
          CLI health: {cli_line}\n\
          Sandbox: {sandbox_line}\n\
          Admin helper: {helper_status}\n\
@@ -300,12 +308,12 @@ pub fn format_status(report: &StatusReport<'_>) -> String {
          Pending approvals: {}\n\
          Session / Topic: {topic_line}\n\
          Session lifecycle: {lifecycle_line}\n\
-         Active model: {}\n\
+         Active model: `{}`\n\
          Conversation ID: {conv_line}\n\
          Turns in session: {}\n\
          Your task: {task_line}\n\
          Global concurrency: {}/{}\n\
-         Active project dir: {}\n\
+         Active project dir: `{}`\n\
          Attached dirs: {extra_line}",
         format_duration_human(report.uptime),
         report.permission_mode.label(),
@@ -324,6 +332,7 @@ pub fn format_workspace_info(
     extra_dirs: &[PathBuf],
     roots: &[PathBuf],
     sandbox: AgySandboxConfig,
+    permission_mode: ApprovalPolicyMode,
 ) -> String {
     let exists = active_dir.is_dir();
     let extras = if extra_dirs.is_empty() {
@@ -333,24 +342,29 @@ pub fn format_workspace_info(
             .iter()
             .map(|d| {
                 let st = if d.is_dir() { "ok" } else { "missing" };
-                format!("  • {} [{st}]", d.display())
+                format!("  • `{}` [{st}]", d.display())
             })
             .collect::<Vec<_>>()
             .join("\n")
     };
     let root_list = roots
         .iter()
-        .map(|r| r.display().to_string())
+        .map(|r| format!("`{}`", r.display()))
         .collect::<Vec<_>>()
         .join(", ");
 
-    let sandbox_line = sandbox.status_summary();
+    let sandbox_line = if permission_mode.is_yolo() {
+        "Disabled (YOLO mode: --dangerously-skip-permissions, agentMode=\"\", enableTerminalSandbox=false)"
+            .to_string()
+    } else {
+        sandbox.status_summary()
+    };
 
     format!(
         "**Active VPS Project Context**\n\n\
-         Working dir: {}\n\
+         Working dir: `{}`\n\
          Status: {}\n\
-         Attached dirs (--add-dir):\n{extras}\n\
+         Attached dirs (`--add-dir`):\n{extras}\n\
          Allowed roots: {root_list}\n\
          Sandbox: {sandbox_line}\n\n\
          Use `/cd /path/to/project` to switch projects or `/adddir /path` to attach more directories.",
@@ -509,11 +523,17 @@ pub fn format_models_overview(
         out.push_str(&format!("• {model}{active_marker}{availability}\n"));
     }
 
-    out.push_str(
-        "\nSwitch models with:\n\
-         /model gemini-4-carbon-medium  (or /model carbon)\n\
-         /model gemini-4-neon-high      (or /model neon)",
-    );
+    out.push_str("\nSwitch models with:\n");
+    if configured_models.is_empty() {
+        out.push_str("`/model <model_id>`");
+    } else {
+        for model in configured_models.iter().take(2) {
+            out.push_str(&format!("`/model {model}`\n"));
+        }
+        if out.ends_with('\n') {
+            out.pop();
+        }
+    }
     out
 }
 
@@ -712,12 +732,14 @@ mod tests {
                 &[],
                 &[PathBuf::from("/")],
                 client.sandbox_config(),
+                ApprovalPolicyMode::Balanced,
             );
             let welcome = format_welcome(
                 "gemini-4-neon-medium",
                 Path::new("/root/src"),
                 &[],
                 client.sandbox_config(),
+                ApprovalPolicyMode::Balanced,
             );
 
             assert!(!status.contains("Always enabled (--sandbox)"));
@@ -731,5 +753,45 @@ mod tests {
                 assert!(welcome.contains("terminal sandbox disabled"));
             }
         }
+
+        // Verify YOLO mode wording stays consistent across /start and /workspace
+        let cfg = AgySandboxConfig::from_enabled(false);
+        let yolo_workspace = format_workspace_info(
+            Path::new("/root/src"),
+            &[],
+            &[PathBuf::from("/")],
+            cfg,
+            ApprovalPolicyMode::Yolo,
+        );
+        let yolo_welcome = format_welcome(
+            "gemini-helium-high",
+            Path::new("/root/src"),
+            &[],
+            cfg,
+            ApprovalPolicyMode::Yolo,
+        );
+        assert!(yolo_workspace.contains("YOLO mode: --dangerously-skip-permissions"));
+        assert!(!yolo_workspace.contains("permissions/approval active"));
+        assert!(yolo_welcome.contains("YOLO — No Approval"));
+        assert!(!yolo_welcome.contains("standard mode + permissions/approval"));
+        assert_eq!(
+            yolo_welcome.matches("protected-service").count(),
+            1,
+            "YOLO welcome text must not repeat protected-service guard phrase: {yolo_welcome}"
+        );
+        assert!(yolo_workspace.contains("`/root/src`"));
+        assert!(yolo_welcome.contains("`/root/src`"));
+
+        let models_msg = format_models_overview(
+            "gemini-helium-high",
+            &[
+                "gemini-helium-high".to_string(),
+                "gemini-helium-medium".to_string(),
+            ],
+            None,
+        );
+        assert!(models_msg.contains("`/model gemini-helium-high`"));
+        assert!(!models_msg.contains("carbon"));
+        assert!(!models_msg.contains("neon"));
     }
 }

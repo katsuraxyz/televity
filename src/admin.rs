@@ -8,7 +8,7 @@ use tokio::process::Command;
 use tokio::time;
 use tracing::debug;
 
-use crate::approval::{RiskAssessment, RiskCategory};
+use crate::approval::{ApprovalPolicyMode, RiskAssessment, RiskCategory};
 use crate::config::is_running_as_root;
 use crate::security::{
     is_protected_service, is_sensitive_credential_path, validate_docker_name,
@@ -186,7 +186,7 @@ pub enum AdminError {
     #[error("{0}")]
     InvalidUsage(String),
 
-    #[error("action blocked: '{target}' is protected by PROTECTED_SERVICES (complete backup and migration verification before modifying it)")]
+    #[error("action blocked: '{target}' is protected by PROTECTED_SERVICES (remove it from PROTECTED_SERVICES or /etc/televity/protected-services only if you intend to modify it)")]
     ProtectedTarget { target: String },
 
     #[error("privileged admin helper not found at '{0}'. Run `sudo bash deploy/install.sh` to install it")]
@@ -764,32 +764,46 @@ fn parse_log_lines(raw: Option<&str>) -> Result<u16, AdminError> {
 }
 
 pub fn admin_usage_text() -> String {
-    "VPS Admin Commands (least-privilege; mutating actions require /approve):\n\n\
-     Systemd:\n\
-     • /admin systemd status <unit>\n\
-     • /admin systemd list [pattern]\n\
-     • /admin systemd logs <unit> [lines]\n\
-     • /admin systemd <start|stop|restart|reload|enable|disable> <unit> [approval]\n\n\
-     Docker:\n\
-     • /admin docker ps\n\
-     • /admin docker logs <container> [lines]\n\
-     • /admin docker inspect <container>\n\
-     • /admin docker <start|stop|restart> <container> [approval]\n\
-     • /admin docker compose <project_dir> <ps|logs|up|restart|down>\n\n\
-     Firewall (UFW):\n\
-     • /admin firewall status\n\
-     • /admin firewall allow <port/proto> [approval]\n\
-     • /admin firewall deny <port/proto> [approval]\n\
-     • /admin firewall delete <rule_num> [approval]\n\
-     • /admin firewall reload [approval]\n\n\
-     Server Configs:\n\
-     • /admin config read </etc/.../file>\n\
-     • /admin config test <nginx|sshd|systemd>\n\
-     • /admin config apply <target_etc_path> <source_file> [approval + auto backup]\n\
-     • /admin config restore <target_etc_path> <backup_file> [approval]\n\n\
-     System:\n\
-     • /admin system health"
-        .to_string()
+    admin_usage_text_for(ApprovalPolicyMode::Balanced)
+}
+
+pub fn admin_usage_text_for(policy: ApprovalPolicyMode) -> String {
+    let header = if is_running_as_root() {
+        if policy.is_yolo() {
+            "VPS Admin Commands (Root VPS Admin; YOLO chat active — `/admin` mutations still require `/approve`):"
+        } else {
+            "VPS Admin Commands (Root VPS Admin; mutating actions require `/approve`):"
+        }
+    } else {
+        "VPS Admin Commands (least-privilege; mutating actions require `/approve`):"
+    };
+    format!(
+        "{header}\n\n\
+         Systemd:\n\
+         • /admin systemd status <unit>\n\
+         • /admin systemd list [pattern]\n\
+         • /admin systemd logs <unit> [lines]\n\
+         • /admin systemd <start|stop|restart|reload|enable|disable> <unit> [approval]\n\n\
+         Docker:\n\
+         • /admin docker ps\n\
+         • /admin docker logs <container> [lines]\n\
+         • /admin docker inspect <container>\n\
+         • /admin docker <start|stop|restart> <container> [approval]\n\
+         • /admin docker compose <project_dir> <ps|logs|up|restart|down>\n\n\
+         Firewall (UFW):\n\
+         • /admin firewall status\n\
+         • /admin firewall allow <port/proto> [approval]\n\
+         • /admin firewall deny <port/proto> [approval]\n\
+         • /admin firewall delete <rule_num> [approval]\n\
+         • /admin firewall reload [approval]\n\n\
+         Server Configs:\n\
+         • /admin config read `</etc/.../file>`\n\
+         • /admin config test <nginx|sshd|systemd>\n\
+         • /admin config apply <target_etc_path> <source_file> [approval + auto backup]\n\
+         • /admin config restore <target_etc_path> <backup_file> [approval]\n\n\
+         System:\n\
+         • /admin system health"
+    )
 }
 
 /// Least-privilege executor that runs unprivileged read-only commands directly and delegates ONLY

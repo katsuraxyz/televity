@@ -338,7 +338,7 @@ impl RiskCategory {
             RiskCategory::ServiceDisruption => "Service / Container State Change",
             RiskCategory::ServerConfigChange => "Server Configuration Change",
             RiskCategory::PrivilegeEscalation => "Privilege / System Modification",
-            RiskCategory::ProtectedService => "Protected Service (Backup/Migration Guard)",
+            RiskCategory::ProtectedService => "Protected Service Guard",
         }
     }
 }
@@ -399,9 +399,9 @@ impl PendingAction {
                     ""
                 };
                 format!(
-                    "Antigravity prompt in '{}' — \"{}{}\"",
+                    "Antigravity prompt in `{}` — `{}{}`",
                     working_dir.display(),
-                    preview,
+                    preview.replace('`', "'"),
                     ellipsis
                 )
             }
@@ -417,9 +417,9 @@ impl PendingAction {
                     ""
                 };
                 format!(
-                    "Shell command in '{}' — `{}{}`",
+                    "Shell command in `{}` — `{}{}`",
                     working_dir.display(),
-                    preview,
+                    preview.replace('`', "'"),
                     ellipsis
                 )
             }
@@ -836,7 +836,7 @@ pub fn assess_prompt_risk(prompt: &str, protected_services: &[String]) -> Option
         {
             push_unique(&mut categories, RiskCategory::ProtectedService);
             reasons.push(format!(
-                "Prompt mentions modifying protected service '{svc_lower}' — confirm backup & migration verification first"
+                "Prompt mentions modifying protected service '{svc_lower}' — remove it from PROTECTED_SERVICES (or /etc/televity/protected-services) only if you intend to modify it"
             ));
         }
     }
