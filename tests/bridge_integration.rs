@@ -386,7 +386,7 @@ async fn validates_telegram_token_against_mock_getme_api_without_leaking_token()
     // 1. Valid getMe response
     let ok_url = spawn_mock_telegram_getme(
         "200 OK",
-        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"first_name":"Televity","username":"televity_bot","can_join_groups":true,"can_read_all_group_messages":false,"supports_inline_queries":false}}"#,
+        r#"{"ok":true,"result":{"id":123456789,"is_bot":true,"first_name":"Televity","username":"televity_bot","can_join_groups":true,"can_read_all_group_messages":false,"supports_inline_queries":false,"can_connect_to_business":false,"has_main_web_app":false}}"#,
     )
     .await;
     let bot = validate_bot_token_with_api_url(valid_token, &ok_url)

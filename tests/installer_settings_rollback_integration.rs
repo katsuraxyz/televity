@@ -504,7 +504,9 @@ async fn secure_owner_pairing_rejects_groups_bots_and_wrong_codes_and_accepts_on
                                 "username": "test_bridge_bot",
                                 "can_join_groups": true,
                                 "can_read_all_group_messages": false,
-                                "supports_inline_queries": false
+                                "supports_inline_queries": false,
+                                "can_connect_to_business": false,
+                                "has_main_web_app": false
                             }
                         })
                     }

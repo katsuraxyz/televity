@@ -6,9 +6,8 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
-use teloxide::net::Download;
 use teloxide::prelude::*;
-use teloxide::types::{ChatId, Message, ThreadId};
+use teloxide::types::{ChatId, FileId, Message, ThreadId};
 use thiserror::Error;
 use tokio::fs::OpenOptions;
 use tokio::io::AsyncWriteExt;
@@ -75,7 +74,7 @@ impl IncomingKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct IncomingAttachmentMeta {
     pub kind: IncomingKind,
-    pub file_id: String,
+    pub file_id: FileId,
     pub original_name: String,
     pub mime_type: Option<String>,
     pub file_size: u64,
@@ -696,7 +695,7 @@ pub async fn download_incoming_attachment_for_session(
 
     let dl_res = time::timeout(
         INCOMING_DOWNLOAD_TIMEOUT,
-        bot.download_file(&tg_file.path, &mut file),
+        download_telegram_file(bot, &tg_file.path, &mut file, secret_token),
     )
     .await;
 
@@ -705,10 +704,7 @@ pub async fn download_incoming_attachment_for_session(
         Ok(Err(err)) => {
             drop(file);
             let _ = tokio::fs::remove_file(&dest_path).await;
-            return Err(AttachmentError::Telegram(sanitize_output(
-                &err.to_string(),
-                &[secret_token],
-            )));
+            return Err(err);
         }
         Err(_) => {
             drop(file);
@@ -1003,6 +999,60 @@ pub fn is_photo_extension(path: &Path) -> bool {
 }
 
 /// Upload a validated local file to Telegram (`sendPhoto` or `sendDocument`) with retry & redaction.
+/// Download a Telegram file via `bot.client()` using explicit path segments so nested paths
+/// (e.g. `documents/file_12.md`) are NOT percent-encoded as `documents%2Ffile_12.md`, working
+/// around a regression in `teloxide-core 0.13.0`'s `net::file_url` (`segments.push(file_path)`).
+async fn download_telegram_file(
+    bot: &Bot,
+    file_path: &str,
+    dest: &mut tokio::fs::File,
+    secret_token: &str,
+) -> Result<(), AttachmentError> {
+    let mut url = bot.api_url();
+    {
+        let mut segments = url
+            .path_segments_mut()
+            .map_err(|_| AttachmentError::Telegram("invalid Telegram API base URL".to_string()))?;
+        segments.push("file");
+        segments.push(&format!("bot{}", bot.token()));
+        for seg in file_path.split('/') {
+            if seg.is_empty() || seg == "." || seg == ".." {
+                return Err(AttachmentError::Telegram(
+                    "Telegram returned an invalid file path".to_string(),
+                ));
+            }
+            segments.push(seg);
+        }
+    }
+
+    let mut resp = bot
+        .client()
+        .get(url)
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|err| {
+            AttachmentError::Telegram(sanitize_output(&err.to_string(), &[secret_token]))
+        })?;
+
+    let mut total: u64 = 0;
+    while let Some(chunk) = resp.chunk().await.map_err(|err| {
+        AttachmentError::Telegram(sanitize_output(&err.to_string(), &[secret_token]))
+    })? {
+        total = total.saturating_add(chunk.len() as u64);
+        if total > MAX_INCOMING_ATTACHMENT_BYTES {
+            return Err(AttachmentError::TooLarge {
+                size_mb: total as f64 / (1024.0 * 1024.0),
+                limit_mb: MAX_INCOMING_ATTACHMENT_BYTES / (1024 * 1024),
+            });
+        }
+        dest.write_all(&chunk).await.map_err(|err| {
+            AttachmentError::Storage(format!("could not write attachment chunk: {err}"))
+        })?;
+    }
+    Ok(())
+}
+
 /// Uses `bot.client()` multipart upload directly so `message_thread_id` works cleanly without
 /// triggering `teloxide-core 0.10.1`'s `serde_multipart::serialize_newtype_struct` panic on `ThreadId`.
 /// Always preserves `thread_id` when replying inside a Telegram topic and NEVER falls back to main chat.
